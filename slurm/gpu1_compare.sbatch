@@ -9,6 +9,7 @@
 #SBATCH --output=%x_%j.out
 set -e
 source slurm/paths.sh
+bash slurm/check_gpu.sh rf
 # STEP 1: every rival model on exactly the same reactions
 P=$EXT/env_rf/bin/python
 [ -f data/features.npz ] || $P scripts/prepare.py $EXT/refdata data

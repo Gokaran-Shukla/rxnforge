@@ -9,6 +9,7 @@
 #SBATCH --output=%x_%j.out
 set -e
 source slurm/paths.sh
+bash slurm/check_gpu.sh rf
 # STEP 2: fine-tune the foundation model. Resubmit the same script to resume after a time-out.
 # Out of memory: add  --train last  or lower --nt1x / --k / --maxatoms
 P=$EXT/env_rf/bin/python

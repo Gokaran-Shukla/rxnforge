@@ -9,6 +9,7 @@
 #SBATCH --output=%x_%j.out
 set -e
 source slurm/paths.sh
+bash slurm/check_gpu.sh rf
 # STEP 3: recompute features with the fine-tuned model, refit the coupled-cluster head, score everything
 P=$EXT/env_rf/bin/python
 export RXNFORGE_FINETUNED=$PWD/runs/ft1/finetuned.pt
