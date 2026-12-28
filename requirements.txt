@@ -1,0 +1,6 @@
+numpy
+scipy
+ase>=3.23
+torch>=2.5
+mace-torch>=0.3.14
+pytest
