@@ -67,10 +67,11 @@ compared yet: `slurm/gpu1_compare.sbatch` does that. Until then no claim of bein
 
 ## GPU cluster: compare, fine-tune, refit
 
-    bash slurm/setup_env.sh        # once, on a login node; prints what to do for Transition1x and UMA
+    PYTHON=/path/to/python3.12 bash slurm/setup_env.sh   # once, on a login node
+    bash slurm/get_uma.sh          # once, after accepting the UMA terms on Hugging Face
     bash slurm/submit_all.sh       # or submit the three jobs one by one
 
-1. `gpu1_compare`: UMA-S 1.2, UMA-M 1.1 and AIMNet2-rxn on exactly the same reactions.
+1. `gpu1_compare`: UMA-S 1.2.1, UMA-M 1.1 and AIMNet2-rxn on exactly the same reactions.
 2. `gpu2_finetune`: fine-tunes MACE-OMol on Transition1x forces and coupled-cluster reactions. Transition1x is at a lower DFT
    level, so a separate auxiliary head absorbs that difference. Resubmit to resume.
 3. `gpu3_refit`: refits the correction on the fine-tuned model. Only ORBH35 and MOBH28 are independent tests at that point,
