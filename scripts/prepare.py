@@ -1,6 +1,6 @@
 """Step 1: read the reference sets and compute g-xTB energies, MACE-OMol energies and per-atom features.
   git clone --depth 1 https://github.com/aoterodelaroza/refdata
-  python scripts/prepare.py refdata data      (needs XTB_EXE and MACE_OMOL; about 1 h on 2 CPU cores)"""
+  python scripts/prepare.py refdata data      (needs XTB_EXE and MACE_OMOL; about 1.5 h on 2 CPU cores, minutes on a GPU)"""
 import json, os, re, sys
 import numpy as np
 from ase import Atoms
@@ -11,7 +11,11 @@ from rxnforge.xtb import XTB
 
 SETS = {"BH9": ("10_din/bh9_bh.din", "20_bh9"), "BH9RE": ("10_din/bh9_re.din", "20_bh9"),
         "SN2": ("10_din/w1_sn2_bh.din", "20_w1_sn2_bh"), "CYCLO70": ("10_din/cyclo70_bh.din", "20_cyclo70")}
-for s in ["BH46", "BH28", "CRBH14", "BHPERI11", "WCPT26", "BHROT27", "INV23", "PX9"]:
+for s in ["BH46", "BH28", "CRBH14", "BHPERI11", "WCPT26", "BHROT27", "INV23", "PX9",
+          # radicals, hydrogen transfer and general thermochemistry (training)
+          "HAT707nonMR", "HAT707MR", "BH76RC", "G2RC24", "FH51", "DARC", "SN13", "CR20", "ISOMERIZATION20", "ISO34", "NBPRC", "RC21", "RSE43",
+          "YBDE18", "TAUT15", "PArel", "AL2X6", "HNBrBDE18", "BDE99nonMR",
+          "ORBH35", "MOBH28"]:                            # sealed until version 0.2: radical and organometallic barriers
     SETS[s] = (f"10_din-GSCDB138/{s}.din", f"30_collection-GSCDB138/{s}")
 
 
@@ -43,7 +47,7 @@ def main(ref, out, limit=None):
     for j, (k, p) in enumerate(mols.items()):
         a, q, s = read(p); c = calcs.setdefault((q, s), RxnForge(q, s)); hold = []
         h = c.net.readouts[0].register_forward_hook(lambda m, i, o: hold.append(i[0].detach()))
-        e = c._ml(a, grad=False)[2]; h.remove()
+        e = c._ml(a, grad=False)["e_m"]; h.remove()
         x = XTB("gxtb", q, s, acc=1.0); x.calculate(a)
         E[k] = [e / Hartree, x.results["energy"] / Hartree]; F[k.replace("/", "|")] = hold[0].float().cpu().numpy()
         M[k] = dict(q=q, m=s, z=a.numbers.tolist(), x=a.positions.tolist())

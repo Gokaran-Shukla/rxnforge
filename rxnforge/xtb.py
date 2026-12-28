@@ -11,13 +11,13 @@ class XTB(Calculator):
     """charge = total charge, mult = spin multiplicity (2S+1). Set XTB_EXE or have xtb on PATH."""
     implemented_properties = ["energy", "forces"]
 
-    def __init__(self, method="gxtb", charge=0, mult=1, exe=None, acc=0.2, threads=1, **kw):
+    def __init__(self, method="gxtb", charge=0, mult=1, exe=None, acc=0.2, threads=1, solvent=None, **kw):
         super().__init__(**kw)
         self.method, self.charge, self.mult = method, int(charge), int(mult)
         self.exe = exe or os.environ.get("XTB_EXE") or shutil.which("xtb")
         if not self.exe:
             raise RuntimeError("xtb binary not found: set XTB_EXE to the g-xTB build of xtb")
-        self.acc, self.threads = acc, threads
+        self.acc, self.threads, self.solvent = acc, threads, solvent
 
     def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
         super().calculate(atoms, properties, system_changes)
@@ -28,6 +28,7 @@ class XTB(Calculator):
                 f.writelines(f"{e} {p[0]:.12f} {p[1]:.12f} {p[2]:.12f}\n" for e, p in zip(s, x))
             cmd = [self.exe, "a.xyz", *FLAGS[self.method], "--chrg", str(self.charge), "--uhf",
                    str(self.mult - 1), "--norestart", "--grad", "--acc", str(self.acc)]
+            if self.solvent: cmd += ["--cosmo" if self.method == "gxtb" else "--alpb", self.solvent]
             env = {**os.environ, "OMP_NUM_THREADS": str(self.threads), "OMP_STACKSIZE": "2G"}
             r = subprocess.run(cmd, cwd=d, capture_output=True, text=True, env=env)
             if r.returncode or not os.path.exists(f"{d}/a.engrad"):

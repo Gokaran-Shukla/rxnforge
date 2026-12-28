@@ -1,4 +1,10 @@
 __pycache__/
-data/
-refdata/
 .pytest_cache/
+*.egg-info/
+build/
+ext/
+runs/
+data*/
+refdata/
+weights_*/
+*.out

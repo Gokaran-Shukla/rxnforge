@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rxnforge"
+version = "0.2.0"
+description = "Reactive machine-learned force field trained on coupled-cluster barriers, with reaction-path and kinetics tools"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{name = "Gokaran Shukla", email = "gokaran.shukla@gmail.com"}]
+dependencies = ["numpy", "scipy", "ase>=3.23", "torch>=2.5", "mace-torch>=0.3.14"]
+
+[project.optional-dependencies]
+train = ["h5py", "pytest"]
+
+[project.scripts]
+rxnforge = "rxnforge.__main__:main"
+
+[tool.setuptools]
+packages = ["rxnforge"]
+
+[tool.setuptools.package-data]
+rxnforge = ["weights/*.pt"]

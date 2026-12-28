@@ -7,16 +7,21 @@ C, AMU, EV, KJ = 2.99792458e10, 1.66053906660e-27, 1.602176634e-19, 96.48533212 
 KCALMOL = 4.184
 
 
-def gibbs(energy_eV, freqs_cm, masses, positions, mult=1, sigma=1, T=298.15, c0=None, p=101325.0, w0=100.0):
+def gibbs(energy_eV, freqs_cm, masses, positions, mult=1, sigma=1, T=298.15, c0=None, p=101325.0, w0=100.0,
+          rotors=(), elec=None):
     """RRHO free energy in kJ/mol, with Grimme's quasi-RRHO entropy for low modes (w0, cm^-1).
 
     freqs_cm: the reaction coordinate of a saddle (below -50) is skipped; tiny negative values are
     numerical noise in floppy modes and count as real, so pass the full list.
-    c0: standard concentration in mol/L; None means an ideal gas at pressure p."""
+    c0: standard concentration in mol/L; None means an ideal gas at pressure p.
+    rotors: internal rotations replacing the lowest real modes, as (I_reduced [amu A^2], barrier [kJ/mol], fold).
+    elec: low electronic states as (degeneracy, energy in cm^-1), e.g. OH radical [(2, 0), (2, 139.2)]; replaces mult."""
     E = energy_eV * KJ; b = 1 / (KB * T); m = np.asarray(masses) * AMU; x = np.asarray(positions) * 1e-10
     V = KB * T / p if c0 is None else 1 / (c0 * 1e3 * NA)
-    S = R * (np.log((2 * np.pi * m.sum() * KB * T / HP ** 2) ** 1.5 * V) + 2.5) + R * np.log(mult)
+    S = R * (np.log((2 * np.pi * m.sum() * KB * T / HP ** 2) ** 1.5 * V) + 2.5) 
     H = 2.5 * R * T
+    ge, ee = np.array(elec if elec else [(mult, 0.0)], float).T; pe = ge * np.exp(-HP * C * ee * b); qe = pe.sum(); ue = NA * HP * C * (pe @ ee) / qe
+    H += ue; S += R * np.log(qe) + ue / T
     if len(m) > 1:
         r = x - (m[:, None] * x).sum(0) / m.sum()
         I = np.linalg.eigvalsh((m[:, None, None] * ((r ** 2).sum(1)[:, None, None] * np.eye(3) - r[:, :, None] * r[:, None])).sum(0))
@@ -25,13 +30,30 @@ def gibbs(energy_eV, freqs_cm, masses, positions, mult=1, sigma=1, T=298.15, c0=
             S += R * (np.log(T / (sigma * th / I[2])) + 1); H += R * T
         else:
             S += R * (np.log(np.sqrt(np.pi * T ** 3 / np.prod(th / I)) / sigma) + 1.5); H += 1.5 * R * T
-        w = np.array([max(abs(f), 5.0) for f in freqs_cm if f > -50]); hv = HP * C * w; y = hv * b
+        w = np.array([max(abs(f), 5.0) for f in freqs_cm if f > -50]); w = np.sort(w)[len(rotors):]; hv = HP * C * w; y = hv * b
         H += (NA * hv * (0.5 + 1 / np.expm1(y))).sum()
         Sv = R * (y / np.expm1(y) - np.log(-np.expm1(-y)))
         mu = HP / (8 * np.pi ** 2 * C * w); Bav = I.mean(); mu = mu * Bav / (mu + Bav)
         Sr = R * (0.5 + 0.5 * np.log(8 * np.pi ** 3 * mu * KB * T / HP ** 2))
         d = 1 / (1 + (w0 / w) ** 4); S += (d * Sv + (1 - d) * Sr).sum()
+    for I_red, V0, n in rotors:
+        e = rotor_levels(I_red, V0, n); q = np.exp(-(e - e[0]) * 1e3 / (R * T)); u = (q @ (e - e[0])) / q.sum()
+        H += (e[0] + u) * 1e3; S += R * np.log(q.sum() / n) + u * 1e3 / T
     return E + (H - T * S) / 1e3
+
+
+def rotor_levels(I_red, V0, n, size=150):
+    """Energy levels (kJ/mol) of a hindered rotor, V = V0/2 (1 - cos n phi), in a plane-wave basis."""
+    m = np.arange(-size, size + 1); B = HP ** 2 / (8 * np.pi ** 2 * I_red * AMU * 1e-20) * NA / 1e3
+    H = np.diag(B * m ** 2 + V0 / 2).astype(float); i = np.arange(len(m) - n); H[i, i + n] = H[i + n, i] = -V0 / 4
+    return np.linalg.eigvalsh(H)
+
+
+def reduced_inertia(atoms, i, j, group):
+    """Reduced moment (amu A^2) for turning the atoms in group against the rest about the axis i-j."""
+    x, m = atoms.positions, atoms.get_masses(); a = x[j] - x[i]; a = a / np.linalg.norm(a); r = x - x[i]
+    d2 = ((r - np.outer(r @ a, a)) ** 2).sum(1); g = np.zeros(len(m), bool); g[list(group)] = True
+    A, B = (m * d2)[g].sum(), (m * d2)[~g].sum(); return A * B / (A + B)
 
 
 def wigner(nu_imag, T):

@@ -38,12 +38,16 @@ def _tr_rot(x, w):
     return u[:, s > 1e-4 * s.max()]
 
 
-def vibrations(atoms, H=None):
-    """Harmonic wavenumbers (cm^-1), imaginary ones negative, translations and rotations projected out."""
+def vibrations(atoms, H=None, along=None):
+    """Harmonic wavenumbers (cm^-1), imaginary ones negative, translations and rotations projected out.
+    along: mass-weighted path direction to project out as well (generalised modes off a stationary point)."""
     H = hessian(atoms) if H is None else H
     m = atoms.get_masses(); w = np.sqrt(m)
     Hm = H / np.repeat(w, 3)[:, None] / np.repeat(w, 3)[None]
-    B = _tr_rot(atoms.positions, w); P = np.eye(len(Hm)) - B @ B.T
+    B = _tr_rot(atoms.positions, w)
+    if along is not None:
+        v = along - B @ (B.T @ along); B = np.c_[B, v / np.linalg.norm(v)]
+    P = np.eye(len(Hm)) - B @ B.T
     e, V = np.linalg.eigh(P @ Hm @ P)
     keep = np.argsort(abs(np.einsum("ij,ij->j", B.T @ V, B.T @ V)))[:len(e) - B.shape[1]]
     keep = np.sort(keep)
@@ -91,24 +95,31 @@ def saddle(atoms, calc, fmax=0.01, steps=150, trust=0.12, mode=None):
 
 
 def irc(ts, calc, step=0.06, npts=120):
-    """Mass-weighted steepest descent from a saddle, both ways. Returns [(images, energies), (images, energies)]."""
+    """Intrinsic reaction coordinate from a saddle, both ways: local quadratic approximation (Page and McIver) with
+    Bofill Hessian updates, stable for stiff modes. Returns [(images, energies), (images, energies)]."""
     a = ts.copy(); a.calc = calc(); w = np.repeat(np.sqrt(a.get_masses()), 3)
-    _, V = vibrations(a); q0 = a.positions.ravel() * w; e0 = a.get_potential_energy(); out = []
+    H0 = hessian(a); _, V0 = vibrations(a, H0); H0 = H0 / np.outer(w, w); q0 = a.positions.ravel() * w; e0 = a.get_potential_energy(); out = []
+
+    def lqa(q, g, H, h):
+        B = _tr_rot((q / w).reshape(-1, 3), w[::3]); P = np.eye(len(H)) - B @ B.T
+        lam, V = np.linalg.eigh(P @ H @ P); c = V.T @ (P @ g); s = np.zeros(len(c)); L = 0.0
+        dt = h / (np.linalg.norm(c) + 1e-12) / 200                              # integrate dq/dt = -g in the quadratic model
+        for _ in range(4000):
+            sp = np.linalg.norm(c); d = min(dt * 1.0, (h - L) / (sp + 1e-12))
+            f = np.where(abs(lam * d) > 1e-6, -np.expm1(-lam * d) / np.where(abs(lam) > 1e-12, lam, 1), d)
+            s -= c * f; c = c * np.exp(-lam * d); L += sp * d
+            if L >= h * 0.999: break
+        return V @ s
     for sgn in (1, -1):
-        b = ts.copy(); b.calc = calc(); q = q0 + sgn * 0.1 * V[:, 0]; im, en = [ts.copy()], [e0]; h = step
-        for _ in range(npts):
-            b.positions = (q / w).reshape(-1, 3); e = b.get_potential_energy()
-            if e > en[-1] + 1e-6 and len(en) > 2:      # overshoot: shorten the step
-                h *= 0.5; q = qold - h * ghat
-                if h < 2e-3: break
-                continue
-            im.append(b.copy()); en.append(e)
-            gq = -b.get_forces().ravel() / w; gn = np.linalg.norm(gq)
-            if gn < 2e-3: break
-            qold, ghat = q, gq / gn
-            # midpoint predictor keeps the path from zig-zagging in the valley
-            b.positions = ((q - 0.5 * h * ghat) / w).reshape(-1, 3); gm = -b.get_forces().ravel() / w
-            ghat = gm / (np.linalg.norm(gm) + 1e-12); q = q - h * ghat
+        b = ts.copy(); b.calc = calc(); H = H0.copy(); im, en = [ts.copy()], [e0]; h = step; q = q0 + sgn * step * V0[:, 0]
+        b.positions = (q / w).reshape(-1, 3); e = b.get_potential_energy(); g = -b.get_forces().ravel() / w; im.append(b.copy()); en.append(e)
+        while len(im) <= npts and h > 2e-3 and np.linalg.norm(g) > 2e-3:
+            dq = lqa(q, g, H, h); b.positions = ((q + dq) / w).reshape(-1, 3); e1 = b.get_potential_energy()
+            if e1 > e + 1e-6: h *= 0.5; continue
+            g1 = -b.get_forces().ravel() / w; y = g1 - g - H @ dq; d2 = dq @ dq
+            phi = (y @ dq) ** 2 / ((y @ y) * d2 + 1e-30); psb = (np.outer(y, dq) + np.outer(dq, y)) / d2 - (dq @ y) * np.outer(dq, dq) / d2 ** 2
+            H = H + (1 - phi) * psb + (phi * np.outer(y, y) / (y @ dq) if abs(y @ dq) > 1e-12 else 0)
+            q, g, e = q + dq, g1, e1; im.append(b.copy()); en.append(e)
         out.append((im, np.array(en)))
     return out
 
@@ -128,10 +139,11 @@ def fragments(atoms, scale=1.3):
     return out
 
 
-def profile(r, p, calc, **kw):
+def profile(r, p, calc, pre=None, **kw):
     """Whole workflow. The two IRC ends are optimised; an end made of several fragments that lies below
-    the separated species is a transient (pre- or post-reactive) complex."""
-    im = neb(r, p, calc, **kw); e = [a.get_potential_energy() for a in im]; k = int(np.argmax(e[1:-1])) + 1
+    the separated species is a transient (pre- or post-reactive) complex.
+    pre: a cheaper calculator factory (g-xTB) for the band; saddle, IRC and minima always use calc."""
+    im = neb(r, p, pre or calc, **kw); e = [a.get_potential_energy() for a in im]; k = int(np.argmax(e[1:-1])) + 1
     ts = saddle(im[k], calc); f, _ = vibrations(ts)
     ends = [optimize(b[0][-1], calc) for b in irc(ts, calc)]
     if ends[0].get_all_distances().ravel() @ r.get_all_distances().ravel() < 0: ends.reverse()
@@ -142,3 +154,15 @@ def profile(r, p, calc, **kw):
                 barrier_fwd=(et - ends[0].get_potential_energy()) / KCAL,
                 barrier_rev=(et - ends[1].get_potential_energy()) / KCAL,
                 left_is_complex=len(fragments(ends[0])) > 1, right_is_complex=len(fragments(ends[1])) > 1)
+
+
+def variational(ts, calc, gfun, step=0.06, n=4):
+    """Canonical variational TST: scan generalised free energies along the IRC near the saddle.
+    gfun(atoms, energy, freqs) -> G in kJ/mol. Returns s (sqrt(amu) A) and G; use max(G) in place of G(saddle)."""
+    a = ts.copy(); a.calc = calc(); f, _ = vibrations(a); w = np.repeat(np.sqrt(a.get_masses()), 3)
+    q0 = ts.positions.ravel() * w; S, G = [0.0], [gfun(a, a.get_potential_energy(), f)]
+    for sgn, (im, en) in zip((1, -1), irc(ts, calc, step, n + 1)):
+        for x, e in list(zip(im, en))[1:n + 1]:
+            b = x.copy(); b.calc = calc(); g = -b.get_forces().ravel() / w
+            S.append(sgn * float(np.linalg.norm(b.positions.ravel() * w - q0))); G.append(gfun(b, e, vibrations(b, along=g)[0]))
+    o = np.argsort(S); return np.array(S)[o], np.array(G)[o]
